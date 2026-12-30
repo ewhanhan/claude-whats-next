@@ -1,4 +1,42 @@
 import { atom, read, update } from "claude-code";
+// src/card-click.tsx
+const LAYER_KEY = "click-";
+const MORE_THAN_ANY_CARD = 1e3;
+const layerKey = (index) => `${LAYER_KEY}${index}`;
+/**
+* Makes a whole card clickable, as the last child of its Box: a layer that can't
+* be seen lies over the rest of the card, its name included. The card can't be a
+* Button instead, because Claude Code refuses a Markdown in one. Without a
+* `Client` there is no layer, and only the name can be clicked.
+*
+* The desktop app makes a `Client` as tall as its Box only when that Box has a
+* height in lines. Otherwise it is one line tall. A card's height isn't known
+* here, so the inner Box asks for more than any card has, and the outer one, which
+* is as tall as the card, shrinks it to fit. The `Client` can't ask for that much
+* itself, because it doesn't shrink. It would reach past the card, and letting go
+* below the card would still count as a click.
+*
+* The path is the one in the build, as for the spinner.
+*/
+const drawClickLayer = ({ Box, Client }, index) => Client === null ? null : /* @__PURE__ */ h(Box, {
+	bottom: 0,
+	flexDirection: "column",
+	left: 0,
+	position: "absolute",
+	right: 0,
+	top: 0
+}, /* @__PURE__ */ h(Box, {
+	flexDirection: "column",
+	height: MORE_THAN_ANY_CARD
+}, /* @__PURE__ */ h(Client, {
+	flexGrow: 1,
+	key: layerKey(index),
+	module: "./click-layer.js"
+})));
+/** Whether a `Client` with this key is a click layer, and not the spinner. */
+const isClickLayer = (key) => key.startsWith(LAYER_KEY);
+/** The suggestion whose layer has this key, unless it is no longer there. */
+const findClicked = (suggestions, key) => suggestions.find((_suggestion, index) => layerKey(index) === key);
 // src/row-parts.ts
 /**
 * The icon that stands before a name, in a color of the person's theme. U+FE0E
@@ -105,9 +143,10 @@ const cardFrame = {
 	width: 0
 };
 /**
-* Underlines a name while the mouse is over the Box around it and its prompt,
-* because only the name can be clicked. Claude Code refuses it when no Box around
-* the name has a `key`.
+* Underlines a name, like a link, while the mouse is over the Box around it and
+* its prompt, to show that a click picks it. Without a click layer, as in VS Code
+* and on phones, it also shows where to click, because only the name works there.
+* Claude Code refuses it when no Box around the name has a `key`.
 */
 const underlineOnHover = { hover: { underline: true } };
 /** Keeps a label on one line. A label that is too long ends in "…". */
@@ -199,7 +238,7 @@ const drawSuggestions$1 = (parts, content, { dismiss, pick, toggle }) => {
 		paddingTop: "lg",
 		paddingX: "md",
 		rowGap: "sm"
-	}, /* @__PURE__ */ h(Box, { minWidth: 0 }, drawName(suggestion, index)), hasFullPrompt(suggestion) ? /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Markdown, { text: suggestion.prompt })) : null)));
+	}, /* @__PURE__ */ h(Box, { minWidth: 0 }, drawName(suggestion, index)), hasFullPrompt(suggestion) ? /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Markdown, { text: suggestion.prompt })) : null, drawClickLayer(parts, index))));
 	return /* @__PURE__ */ h(Box, { columnGap: "lg" }, /* @__PURE__ */ h(Box, {
 		flexDirection: "column",
 		flexGrow: 1,
@@ -3216,7 +3255,7 @@ const drawSuggestions = (parts, room, content, { dismiss, pick, toggle }) => {
 	}, /* @__PURE__ */ h(Markdown, {
 		dimColor: true,
 		text: suggestion.prompt
-	})) : null)));
+	})) : null, drawClickLayer(parts, index))));
 	const drawList = () => {
 		const { promptLines } = measureList(room, suggestions);
 		return /* @__PURE__ */ h(Box, { flexDirection: "column" }, suggestions.map((suggestion, index) => {
@@ -3231,7 +3270,7 @@ const drawSuggestions = (parts, room, content, { dismiss, pick, toggle }) => {
 			}, /* @__PURE__ */ h(Text, {
 				dimColor: true,
 				maxLines
-			}, suggestion.prompt)) : null);
+			}, suggestion.prompt)) : null, drawClickLayer(parts, index));
 		}));
 	};
 	return /* @__PURE__ */ h(Box, {
@@ -3244,6 +3283,10 @@ const drawSuggestions = (parts, room, content, { dismiss, pick, toggle }) => {
 * name as a button above its full prompt. Minimized, only the names stay, in the
 * top line, where the buttons that minimize and dismiss keep their place. A
 * prompt that is the same as its name isn't repeated.
+*
+* A click anywhere on a suggestion picks it, in cards and in a list, because each
+* has a layer over it that takes the clicks. The names alone need none, because
+* there the buttons are all there is to click.
 *
 * A row that is taller than its room scrolls, and a number key works only while
 * its button is in view. So the suggestions are in cards only when all of the
@@ -3298,6 +3341,14 @@ const toggle = async ($) => {
 		isExpanded: !row.isExpanded
 	}), { lasts: "transcript" });
 	await $.store.set("isExpanded", isExpanded);
+};
+const pick = async ($, text) => {
+	const { isFilled } = await $.prompt.fill({
+		mode: "insert",
+		text
+	});
+	if (isFilled) await clear($);
+	else $.ui.toast("The prompt box didn't take that suggestion. Try again.");
 };
 const logNone = ($, reason) => {
 	$.ui.log(`No suggestions: ${reason}`, { to: "debug" });
@@ -3359,6 +3410,10 @@ const readContent = async ($, e) => {
 		state: "waiting"
 	};
 };
+const resolveParts = ($, e, failedLayers) => (e.surface === "terminal" || e.surface === "desktop") && !failedLayers.has(e.surface) ? $.ui.resolve(e) : {
+	...$.ui.resolve(e),
+	Client: null
+};
 /**
 * Asks for suggestions when Claude finishes an answer to the person, and when
 * they run `/whats-next`. The suggestions stay until the next turn starts, or
@@ -3398,11 +3453,21 @@ const readContent = async ($, e) => {
 *
 * A picked suggestion is inserted at the cursor, which keeps a draft that the
 * person has started.
+*
+* A click on a card comes as a `ui.message`, which names only the layer that was
+* clicked. So the suggestion is looked up in the row that is there by then. Which
+* apps get such a layer is decided by their name: in VS Code and on phones,
+* Claude Code hands out a `Client` as well, but it draws an empty Box.
+*
+* A layer that failed would still cover the name and take its clicks. All layers
+* run the same file, so an app where one failed gets none at all until the mod is
+* loaded again. Claude Code draws the row again by itself after a `ui.fault`.
 */
 const register = (on, options) => {
 	const { automatic: isAutomatic, suggestions: count } = readSettings(options);
 	let isAttended = true;
 	let request = new AbortController();
+	const failedLayers = /* @__PURE__ */ new Set();
 	const dropRequest = (why = "the conversation moved on") => {
 		request.abort(why);
 		request = new AbortController();
@@ -3462,19 +3527,24 @@ const register = (on, options) => {
 				await clear($);
 			},
 			pick: async (text) => {
-				const { isFilled } = await $.prompt.fill({
-					mode: "insert",
-					text
-				});
-				if (isFilled) await clear($);
-				else $.ui.toast("The prompt box didn't take that suggestion. Try again.");
+				await pick($, text);
 			},
 			toggle: async () => {
 				await toggle($);
 			}
 		};
-		const parts = $.ui.resolve(e);
+		const parts = resolveParts($, e, failedLayers);
 		return e.surface === "terminal" ? drawTerminalRow(parts, e.props, content, actions) : drawAppRow(parts, content, actions);
+	});
+	on("ui.fault", async (_$, e, next) => {
+		if (isClickLayer(e.element)) failedLayers.add(e.surface);
+		return await next(e);
+	});
+	on("ui.message", async ($, e, next) => {
+		const { suggestions } = await read($, shown);
+		const clicked = findClicked(suggestions, e.element);
+		if (clicked !== void 0) await pick($, clicked.prompt);
+		return await next(e);
 	});
 };
 export { register };
