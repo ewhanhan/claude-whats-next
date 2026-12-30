@@ -1,7 +1,7 @@
 {
   "name": "whats-next",
   "displayName": "What's next",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Suggests what to ask next, as buttons above the prompt box.",
   "author": {
     "name": "ewhanhan",
@@ -21,6 +21,12 @@
       "description": "How many next prompts to suggest at most.",
       "options": ["1", "2", "3"],
       "default": "3"
+    },
+    "automatic": {
+      "type": "boolean",
+      "title": "Suggest after each answer",
+      "description": "Turn this off to get suggestions only when you run /whats-next.",
+      "default": true
     }
   }
 }

@@ -763,6 +763,7 @@ const _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
 const safeParseAsync = /* @__PURE__*/ _safeParseAsync($ZodRealError);
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/regexes.js
 const anyString = /^[\s\S]{0,}$/;
+const boolean$1 = /^(?:true|false)$/i;
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
@@ -933,6 +934,24 @@ const $ZodString = /*@__PURE__*/ $constructor("$ZodString", (inst, def) => {
 			expected: "string",
 			code: "invalid_type",
 			input: payload.value,
+			inst
+		});
+		return payload;
+	};
+});
+const $ZodBoolean = /*@__PURE__*/ $constructor("$ZodBoolean", (inst, def) => {
+	$ZodType.init(inst, def);
+	inst._zod.pattern = boolean$1;
+	inst._zod.parse = (payload, _ctx) => {
+		if (def.coerce) try {
+			payload.value = Boolean(payload.value);
+		} catch (_) {}
+		const input = payload.value;
+		if (typeof input === "boolean") return payload;
+		payload.issues.push({
+			expected: "boolean",
+			code: "invalid_type",
+			input,
 			inst
 		});
 		return payload;
@@ -1200,6 +1219,13 @@ function _string(Class, params) {
 	}));
 }
 // @__NO_SIDE_EFFECTS__
+function _boolean(Class, params) {
+	return new Class({
+		type: "boolean",
+		...normalizeParams(params)
+	});
+}
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
 	return new Class({ type: "unknown" });
 }
@@ -1280,6 +1306,14 @@ const ZodMiniString = /*@__PURE__*/ $constructor("ZodMiniString", (inst, def) =>
 function string(params) {
 	return /* @__PURE__ */ _string(ZodMiniString, params);
 }
+const ZodMiniBoolean = /*@__PURE__*/ $constructor("ZodMiniBoolean", (inst, def) => {
+	$ZodBoolean.init(inst, def);
+	ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function boolean(params) {
+	return /* @__PURE__ */ _boolean(ZodMiniBoolean, params);
+}
 const ZodMiniUnknown = /*@__PURE__*/ $constructor("ZodMiniUnknown", (inst, def) => {
 	$ZodUnknown.init(inst, def);
 	ZodMiniType.init(inst, def);
@@ -1340,7 +1374,7 @@ function transform(fn) {
 	});
 }
 // src/suggestions.ts
-/** How many suggestions to show at most: the choices of the mod's setting. */
+/** How many to show at most: the choices of the `suggestions` setting. */
 const countSchema = /* @__PURE__ */ _enum([
 	"1",
 	"2",
@@ -1517,6 +1551,16 @@ const parseSuggestions = (reply, count) => {
 	if (suggestions.length > 0 && usable.length === 0) throw new Error("Nothing in the reply has a name and a prompt.");
 	return usable.filter(({ name }, index) => usable.findIndex((other) => other.name === name) === index).slice(0, Number(count));
 };
+// src/settings.ts
+const settingsSchema = /* @__PURE__ */ object({
+	suggestions: countSchema,
+	automatic: /* @__PURE__ */ boolean()
+});
+/**
+* Reads what people set in `/config`. The keys match `userConfig` in
+* `plugin.json`, whose defaults Claude Code has already filled in.
+*/
+const readSettings = (options) => settingsSchema.parse(options);
 // src/lines.ts
 const WIDE = /[\p{Emoji_Presentation}\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF01-\uFF60]/gu;
 const countColumns = (text) => text.replaceAll(WIDE, "  ").length;
@@ -1761,8 +1805,8 @@ const suggest = async ($, count, signal) => {
 * until the person picks one or dismisses them. A new turn, another
 * conversation and another `/whats-next` each abort the `request` before them,
 * so that a late reply is never shown. Nothing is asked for where nothing can
-* be drawn, as in `claude -p`. Where nobody is there to see it, only
-* `/whats-next` asks.
+* be drawn, as in `claude -p`. Where nobody is there to see it, or when the
+* `automatic` setting is off, only `/whats-next` asks.
 *
 * The row is saved with the conversation, and Claude Code swaps it when the
 * conversation changes: `/clear` starts without one, and a resume or a rewind
@@ -1776,7 +1820,8 @@ const suggest = async ($, count, signal) => {
 * Claude Code's own suggestion is turned down before it is made, because it
 * would cost a second request for the same thing. That event can't start the
 * mod's request instead: it comes only in the terminal, not after the first
-* answer, and also when nobody is there.
+* answer, and also when nobody is there. When `automatic` is off, there is no
+* second request, so that suggestion is left to the person's own setting.
 *
 * The row starts expanded. After that it opens the way the person last left it,
 * in this session or another. That choice is read again for each answer, because
@@ -1786,7 +1831,7 @@ const suggest = async ($, count, signal) => {
 * person has started.
 */
 const register = (on, options) => {
-	const count = countSchema.parse(options["suggestions"]);
+	const { automatic: isAutomatic, suggestions: count } = readSettings(options);
 	let isAttended = true;
 	let request = new AbortController();
 	const dropRequest = () => {
@@ -1806,7 +1851,8 @@ const register = (on, options) => {
 	});
 	on("turn.complete", async ($, e, next) => {
 		if (e.agentId === void 0) {
-			if (e.reason !== "answer") logNone($, `the turn ended early (${e.reason})`);
+			if (!isAutomatic) logNone($, "\"Suggest after each answer\" is off in /config");
+			else if (e.reason !== "answer") logNone($, `the turn ended early (${e.reason})`);
 			else if (isAttended) suggest($, count, request.signal);
 			else logNone($, "you didn't start this turn");
 		}
@@ -1828,7 +1874,7 @@ const register = (on, options) => {
 			text: `No new suggestions: ${whyNone}`
 		};
 	});
-	on("ui.offer", { kind: "suggestion" }, () => ({ isShown: false }));
+	if (isAutomatic) on("ui.offer", { kind: "suggestion" }, () => ({ isShown: false }));
 	on("session.load", async (_$, e, next) => {
 		dropRequest();
 		return await next(e);
