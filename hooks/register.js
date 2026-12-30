@@ -1551,18 +1551,21 @@ const countLines = (text, columns) => {
 	return sum(lines);
 };
 /**
-* Shares the free lines between texts that need that many. Each gets what it
-* needs, up to a limit that is the same for all, so that only the longest are
-* cut. What nobody needs is shared as well, in case a text takes more lines than
-* were counted. Nobody gets any when there isn't a line for each.
+* Shares the free lines between texts that need that many. They are dealt out
+* one at a time, in turns, to the texts that still need one, so that only the
+* longest are cut. What nobody needs is shared as well, in case a text takes more
+* lines than were counted. Nobody gets any when there isn't a line for each.
 */
 const shareLines = (needs, free) => {
-	const cutAt = (limit) => needs.map((need) => Math.min(need, limit));
+	const shares = needs.map(() => 0);
+	if (needs.filter((need) => need > 0).length > free) return shares;
 	const longest = Math.max(...needs);
-	let limit = 0;
-	while (limit < longest && sum(cutAt(limit + 1)) <= free) limit += 1;
-	const shares = cutAt(limit);
-	const spare = Math.floor((free - sum(shares)) / needs.length);
+	let left = free;
+	for (let line = 1; line <= longest; line += 1) for (const [index, need] of needs.entries()) if (need >= line && left > 0) {
+		shares[index] = line;
+		left -= 1;
+	}
+	const spare = Math.floor(left / needs.length);
 	return shares.map((share) => share + spare);
 };
 // src/terminal-row.tsx
