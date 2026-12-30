@@ -143,21 +143,29 @@ const dismissButton = (dismiss) => ({
 	role: "dismiss"
 });
 // src/app-row.tsx
-/**
-* Draws the suggestions in the desktop app, in VS Code and on phones: as cards
-* side by side, each with its name as a button above its full prompt. Minimized,
-* only the names stay, in the top line. A prompt that is the same as its name
-* isn't repeated. Cards that don't fit beside each other wrap.
-*
-* The buttons are the app's own, in the frame that the app draws around the row.
-* The desktop app puts the dismiss button in the corner of that frame only when
-* everything else is in one Box beside it. It also moves what is above and below
-* a row of buttons 4px closer to it, which the larger `rowGap` and `paddingTop`
-* make up for. A long name ends in "…" there only with `minWidth` on the Boxes
-* around it. The icon is a Text in the button, because with a Box or an Svg in it,
-* VS Code and phones draw the label alone.
-*/
-const drawAppRow = ({ Box, Button, Markdown, Text }, { isExpanded, suggestions }, { dismiss, pick, toggle }) => {
+const drawDismiss$1 = ({ Button, Text }, dismiss) => /* @__PURE__ */ h(Button, {
+	...dismissButton(dismiss),
+	dimColor: true
+}, /* @__PURE__ */ h(Text, oneLine, "Dismiss"));
+const drawWaiting$1 = (parts, { loading }, dismiss) => {
+	const { Box } = parts;
+	return /* @__PURE__ */ h(Box, { columnGap: "lg" }, /* @__PURE__ */ h(Box, {
+		flexDirection: "column",
+		flexGrow: 1,
+		minWidth: 0,
+		rowGap: "sm"
+	}, /* @__PURE__ */ h(Box, {
+		alignItems: "center",
+		columnGap: "xs",
+		flexWrap: "wrap",
+		minWidth: 0,
+		rowGap: "md"
+	}, /* @__PURE__ */ h(Box, null, loading))), drawDismiss$1(parts, dismiss));
+};
+const drawSuggestions$1 = (parts, content, { dismiss, pick, toggle }) => {
+	const { Box, Button, Markdown, Text } = parts;
+	const { row, state } = content;
+	const { isExpanded, suggestions } = row;
 	const hasMore = suggestions.some(hasFullPrompt);
 	const hasCards = isExpanded && hasMore;
 	const nameStyle = hasCards ? underlineOnHover : {};
@@ -166,14 +174,14 @@ const drawAppRow = ({ Box, Button, Markdown, Text }, { isExpanded, suggestions }
 		const { color, icon } = KIND_ICONS[suggestion.kind];
 		return /* @__PURE__ */ h(Button, pickButton(suggestion, index, pick), /* @__PURE__ */ h(Text, oneLine, /* @__PURE__ */ h(Text, { color }, icon), " ", /* @__PURE__ */ h(Text, nameStyle, suggestion.name)));
 	};
-	const heading = /* @__PURE__ */ h(Box, null, /* @__PURE__ */ h(Text, { size: "footnote" }, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
+	const heading = /* @__PURE__ */ h(Box, null, state === "refreshing" ? content.loading : /* @__PURE__ */ h(Text, { size: "footnote" }, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
 	const topLine = /* @__PURE__ */ h(Box, {
 		alignItems: "center",
 		columnGap: "xs",
 		flexWrap: "wrap",
 		minWidth: 0,
 		rowGap: "md"
-	}, hasCards ? heading : suggestions.map((suggestion, index) => drawName(suggestion, index)), hasMore ? /* @__PURE__ */ h(Box, {
+	}, hasCards ? null : suggestions.map((suggestion, index) => drawName(suggestion, index)), hasCards || state === "refreshing" ? heading : null, hasMore ? /* @__PURE__ */ h(Box, {
 		columnGap: "xs",
 		flexGrow: 1,
 		justifyContent: "flex-end"
@@ -197,11 +205,27 @@ const drawAppRow = ({ Box, Button, Markdown, Text }, { isExpanded, suggestions }
 		flexGrow: 1,
 		minWidth: 0,
 		rowGap: "sm"
-	}, topLine, hasCards ? cards : null), /* @__PURE__ */ h(Button, {
-		...dismissButton(dismiss),
-		dimColor: true
-	}, /* @__PURE__ */ h(Text, oneLine, "Dismiss")));
+	}, topLine, hasCards ? cards : null), drawDismiss$1(parts, dismiss));
 };
+/**
+* Draws the suggestions in the desktop app, in VS Code and on phones: as cards
+* side by side, each with its name as a button above its full prompt. Minimized,
+* only the names stay, in the top line. A prompt that is the same as its name
+* isn't repeated. Cards that don't fit beside each other wrap.
+*
+* The buttons are the app's own, in the frame that the app draws around the row.
+* The desktop app puts the dismiss button in the corner of that frame only when
+* everything else is in one Box beside it. It also moves what is above and below
+* a row of buttons 4px closer to it, which the larger `rowGap` and `paddingTop`
+* make up for. A long name ends in "…" there only with `minWidth` on the Boxes
+* around it. The icon is a Text in the button, because with a Box or an Svg in it,
+* VS Code and phones draw the label alone.
+*
+* While new ones are asked for, the loading line takes the place of the heading,
+* or stands after the names when they are alone. Before the first ones, that line
+* and the button that dismisses are all there is.
+*/
+const drawAppRow = (parts, content, actions) => content.state === "waiting" ? drawWaiting$1(parts, content, actions.dismiss) : drawSuggestions$1(parts, content, actions);
 // src/attendance.ts
 const SENDERS = {
 	"auto-continuation": "unknown",
@@ -237,6 +261,37 @@ const isAttendedAfter = ({ origin, turnId }, wasAttended) => {
 	if (sender === "nobody" && startsTurn) return false;
 	return wasAttended;
 };
+// src/loading.tsx
+const LABEL = "Suggesting…";
+/**
+* Says that the model is being asked, with the motion of Claude Code's own line.
+* Only the terminal and the desktop app can run it.
+*
+* The path is the one in the build, beside `register.js`. Claude Code reads it
+* from the source, so it has to be written out here.
+*/
+const drawSpinner = ({ Client }) => /* @__PURE__ */ h(Client, {
+	key: "spinner",
+	module: "./spinner.js",
+	props: { label: LABEL }
+});
+/**
+* Says the same with the `Progress` that phones have of their own. It is a still
+* text anywhere else.
+*/
+const drawProgress = ({ Progress }) => /* @__PURE__ */ h(Progress, {
+	color: "claude",
+	label: LABEL
+});
+/**
+* Says the same without any motion: for VS Code, which can run neither of the two
+* above, and for screen reader mode, where a line that is drawn again and again
+* gets in the way.
+*/
+const drawStillLine = ({ Text }) => /* @__PURE__ */ h(Text, {
+	...oneLine,
+	color: "claude"
+}, "✻ ", LABEL);
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
 	const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -3088,42 +3143,39 @@ const chooseLayout = (room, { isExpanded, suggestions }) => {
 	if (!canFit) return "list";
 	return splitsWord && !measureList(room, suggestions).cutsPrompt ? "list" : "cards";
 };
-/**
-* Draws the suggestions in the terminal: as cards side by side, each with its
-* name as a button above its full prompt. Minimized, only the names stay, in the
-* top line, where the buttons that minimize and dismiss keep their place. A
-* prompt that is the same as its name isn't repeated.
-*
-* A row that is taller than its room scrolls, and a number key works only while
-* its button is in view. So the suggestions are in cards only when all of the
-* cards fit, with their full prompts. Otherwise they are in a list. There the top
-* line and each name take one line, and the prompts share the lines that are
-* left. A prompt that needs more ends in "…", or is left out when there is no
-* line for it. The prompts are Texts there, because a Markdown can't be cut to a
-* number of lines.
-*
-* Cards that fit can still split a word, such as a folder in a path. Then the
-* list is easier to read, so it is used instead, but only when it shows every
-* prompt in full. When the width can't be shared evenly, some cards are a column
-* wider than others, so each is measured at both widths.
-*
-* The buttons are plain, as in `1: name`, because the terminal doesn't show the
-* key of any other kind. A name is cut off or wraps only inside a Box, which also
-* puts a space before the button. The texts are moved in by the same space, so
-* that everything lines up. The icon has a Box of its own that keeps its width, so
-* that a long name is cut off or wraps beside it. In a card, the prompt starts
-* under the name, not under the icon, to line up with a name that wraps.
-* `dimColor` on a button doesn't reach a text in a Box, so the dim labels have it
-* themselves.
-*/
-const drawTerminalRow = ({ Box, Button, Markdown, Text }, room, row, { dismiss, pick, toggle }) => {
+const drawDismiss = ({ Box, Button, Text }, dismiss) => /* @__PURE__ */ h(Button, {
+	...dismissButton(dismiss),
+	plain: true
+}, /* @__PURE__ */ h(Box, null, /* @__PURE__ */ h(Text, {
+	...oneLine,
+	dimColor: true
+}, "✕ Dismiss")));
+const drawWaiting = (parts, { loading }, dismiss) => {
+	const { Box } = parts;
+	return /* @__PURE__ */ h(Box, {
+		alignItems: "center",
+		columnGap: 2,
+		flexWrap: "wrap",
+		minWidth: 0
+	}, /* @__PURE__ */ h(Box, {
+		minWidth: 0,
+		paddingLeft: 1
+	}, loading), /* @__PURE__ */ h(Box, {
+		flexGrow: 1,
+		flexShrink: 0,
+		justifyContent: "flex-end"
+	}, drawDismiss(parts, dismiss)));
+};
+const drawSuggestions = (parts, room, content, { dismiss, pick, toggle }) => {
+	const { Box, Button, Markdown, Text } = parts;
+	const { row, state } = content;
 	const { isExpanded, suggestions } = row;
 	const layout = chooseLayout(room, row);
 	const toggleProps = toggleButton(isExpanded, toggle);
 	const heading = /* @__PURE__ */ h(Box, {
 		minWidth: 0,
 		paddingLeft: 1
-	}, /* @__PURE__ */ h(Text, oneLine, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
+	}, state === "refreshing" ? content.loading : /* @__PURE__ */ h(Text, oneLine, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
 	const drawName = (suggestion, index) => {
 		const { color, icon } = KIND_ICONS[suggestion.kind];
 		return /* @__PURE__ */ h(Button, {
@@ -3136,7 +3188,7 @@ const drawTerminalRow = ({ Box, Button, Markdown, Text }, room, row, { dismiss, 
 		columnGap: 2,
 		flexWrap: layout === "names" ? "wrap" : "nowrap",
 		minWidth: 0
-	}, layout === "names" ? suggestions.map((suggestion, index) => drawName(suggestion, index)) : heading, /* @__PURE__ */ h(Box, {
+	}, layout === "names" ? suggestions.map((suggestion, index) => drawName(suggestion, index)) : null, layout !== "names" || state === "refreshing" ? heading : null, /* @__PURE__ */ h(Box, {
 		columnGap: 2,
 		flexGrow: 1,
 		flexShrink: 0,
@@ -3147,13 +3199,7 @@ const drawTerminalRow = ({ Box, Button, Markdown, Text }, room, row, { dismiss, 
 	}, /* @__PURE__ */ h(Box, null, /* @__PURE__ */ h(Text, {
 		...oneLine,
 		dimColor: true
-	}, `${isExpanded ? "▴" : "▾"} ${toggleProps.label}`))) : null, /* @__PURE__ */ h(Button, {
-		...dismissButton(dismiss),
-		plain: true
-	}, /* @__PURE__ */ h(Box, null, /* @__PURE__ */ h(Text, {
-		...oneLine,
-		dimColor: true
-	}, "✕ Dismiss")))));
+	}, `${isExpanded ? "▴" : "▾"} ${toggleProps.label}`))) : null, drawDismiss(parts, dismiss)));
 	const drawCards = () => /* @__PURE__ */ h(Box, {
 		flexWrap: "wrap",
 		gap: 1
@@ -3193,6 +3239,39 @@ const drawTerminalRow = ({ Box, Button, Markdown, Text }, room, row, { dismiss, 
 		minWidth: 0
 	}, topLine, layout === "cards" ? drawCards() : null, layout === "list" ? drawList() : null);
 };
+/**
+* Draws the suggestions in the terminal: as cards side by side, each with its
+* name as a button above its full prompt. Minimized, only the names stay, in the
+* top line, where the buttons that minimize and dismiss keep their place. A
+* prompt that is the same as its name isn't repeated.
+*
+* A row that is taller than its room scrolls, and a number key works only while
+* its button is in view. So the suggestions are in cards only when all of the
+* cards fit, with their full prompts. Otherwise they are in a list. There the top
+* line and each name take one line, and the prompts share the lines that are
+* left. A prompt that needs more ends in "…", or is left out when there is no
+* line for it. The prompts are Texts there, because a Markdown can't be cut to a
+* number of lines.
+*
+* Cards that fit can still split a word, such as a folder in a path. Then the
+* list is easier to read, so it is used instead, but only when it shows every
+* prompt in full. When the width can't be shared evenly, some cards are a column
+* wider than others, so each is measured at both widths.
+*
+* The buttons are plain, as in `1: name`, because the terminal doesn't show the
+* key of any other kind. A name is cut off or wraps only inside a Box, which also
+* puts a space before the button. The texts are moved in by the same space, so
+* that everything lines up. The icon has a Box of its own that keeps its width, so
+* that a long name is cut off or wraps beside it. In a card, the prompt starts
+* under the name, not under the icon, to line up with a name that wraps.
+* `dimColor` on a button doesn't reach a text in a Box, so the dim labels have it
+* themselves.
+*
+* While new ones are asked for, the loading line takes the place of the heading,
+* or stands after the names when they are alone. Before the first ones, that line
+* and the button that dismisses are all there is.
+*/
+const drawTerminalRow = (parts, room, content, actions) => content.state === "waiting" ? drawWaiting(parts, content, actions.dismiss) : drawSuggestions(parts, room, content, actions);
 // src/register.tsx
 const command = "whats-next";
 const empty = {
@@ -3203,6 +3282,13 @@ const shown = atom({
 	key: "row",
 	plugin: "whats-next"
 }, empty, { shape: "kinds" });
+const suggesting = atom({
+	key: "isSuggesting",
+	plugin: "whats-next"
+}, false);
+const setSuggesting = async ($, isSuggesting, signal) => {
+	await update($, suggesting, (current) => signal?.aborted === true ? current : isSuggesting);
+};
 const clear = async ($) => {
 	await update($, shown, () => empty);
 };
@@ -3221,12 +3307,12 @@ const explainFailure = (reply) => {
 	return reply.reason === "aborted" ? "the request timed out or was stopped" : reply.reason;
 };
 const explainError = (message) => message.includes("nothing to read") ? "in a new, cleared or resumed conversation, Claude has to answer a prompt first" : message.replaceAll(/\s+/gu, " ");
-const tryToSuggest = async ($, count, signal) => {
+const askModel = async ($, count, signal) => {
+	await setSuggesting($, true, signal);
 	try {
-		if ((await $.session.surfaces()).length === 0) return "nothing here can show them";
 		const reply = await $.model.complete(requestSuggestions(count), { signal });
 		const isExpanded = await $.store.get("isExpanded") !== false;
-		if (signal.aborted) return "the conversation moved on";
+		if (signal.aborted) return String(signal.reason);
 		if (!reply.isAnswered) return explainFailure(reply);
 		const suggestions = parseSuggestions(reply.text, count);
 		await update($, shown, (row) => signal.aborted ? row : {
@@ -3234,6 +3320,13 @@ const tryToSuggest = async ($, count, signal) => {
 			suggestions
 		}, { lasts: "transcript" });
 		return suggestions.length === 0 ? "the model had none" : null;
+	} finally {
+		await setSuggesting($, false, signal);
+	}
+};
+const tryToSuggest = async ($, count, signal) => {
+	try {
+		return (await $.session.surfaces()).length === 0 ? "nothing here can show them" : await askModel($, count, signal);
 	} catch (error) {
 		return explainError(String(error));
 	}
@@ -3242,6 +3335,29 @@ const suggest = async ($, count, signal) => {
 	const whyNone = await tryToSuggest($, count, signal);
 	if (whyNone !== null) logNone($, whyNone);
 	return whyNone;
+};
+const drawLoading = async ($, e) => {
+	if (e.surface === "mobile") return drawProgress($.ui.resolve(e));
+	if (e.surface === "vscode") return drawStillLine($.ui.resolve(e));
+	const { isScreenReader } = await $.session.info();
+	return isScreenReader === true ? drawStillLine($.ui.resolve(e)) : drawSpinner($.ui.resolve(e));
+};
+const hasSuggestions = (row) => row.suggestions.length > 0;
+const readContent = async ($, e) => {
+	const row = await read($, shown);
+	if (!await read($, suggesting) || e.props.isWorking) return hasSuggestions(row) ? {
+		row,
+		state: "ready"
+	} : null;
+	const loading = await drawLoading($, e);
+	return hasSuggestions(row) ? {
+		loading,
+		row,
+		state: "refreshing"
+	} : {
+		loading,
+		state: "waiting"
+	};
 };
 /**
 * Asks for suggestions when Claude finishes an answer to the person, and when
@@ -3261,6 +3377,15 @@ const suggest = async ($, count, signal) => {
 * `/whats-next` keeps the old row until the reply comes, because a request that
 * fails has nothing to put in its place.
 *
+* While the model is asked, a spinner stands where the heading goes, except while
+* Claude Code shows its own, as it does during `/whats-next`. That isn't
+* saved with the row, or a resume could bring back a spinner that never ends. A
+* request turns it off when it is done, but not once it was aborted, so that an
+* old request can't turn off the spinner of the next one. Whoever aborts one
+* without starting another turns it off instead.
+* `session.start` turns it off too, because it also comes after the mod was
+* loaded again, when what the session keeps is still there but the request isn't.
+*
 * Claude Code's own suggestion is turned down before it is made, because it
 * would cost a second request for the same thing. That event can't start the
 * mod's request instead: it comes only in the terminal, not after the first
@@ -3278,8 +3403,8 @@ const register = (on, options) => {
 	const { automatic: isAutomatic, suggestions: count } = readSettings(options);
 	let isAttended = true;
 	let request = new AbortController();
-	const dropRequest = () => {
-		request.abort();
+	const dropRequest = (why = "the conversation moved on") => {
+		request.abort(why);
 		request = new AbortController();
 	};
 	on("prompt.submit", async (_$, e, next) => {
@@ -3289,6 +3414,7 @@ const register = (on, options) => {
 	on("turn.start", async ($, e, next) => {
 		if (e.agentId === void 0) {
 			dropRequest();
+			await setSuggesting($, false);
 			await clear($);
 		}
 		return await next(e);
@@ -3303,6 +3429,7 @@ const register = (on, options) => {
 		return await next(e);
 	});
 	on("session.start", async ($, e, next) => {
+		await setSuggesting($, false);
 		await $.command.register({
 			name: command,
 			description: "Suggest what to ask next"
@@ -3319,16 +3446,19 @@ const register = (on, options) => {
 		};
 	});
 	if (isAutomatic) on("ui.offer", { kind: "suggestion" }, () => ({ isShown: false }));
-	on("session.load", async (_$, e, next) => {
+	on("session.load", async ($, e, next) => {
 		dropRequest();
+		await setSuggesting($, false);
 		return await next(e);
 	});
 	on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
-		const row = await read($, shown);
 		const { hasSurvey, view } = e.props;
-		if (row.suggestions.length === 0 || hasSurvey || view.agentId !== void 0) return await next(e);
+		const content = await readContent($, e);
+		if (content === null || hasSurvey || view.agentId !== void 0) return await next(e);
 		const actions = {
 			dismiss: async () => {
+				dropRequest("you dismissed them");
+				await setSuggesting($, false);
 				await clear($);
 			},
 			pick: async (text) => {
@@ -3344,7 +3474,7 @@ const register = (on, options) => {
 			}
 		};
 		const parts = $.ui.resolve(e);
-		return e.surface === "terminal" ? drawTerminalRow(parts, e.props, row, actions) : drawAppRow(parts, row, actions);
+		return e.surface === "terminal" ? drawTerminalRow(parts, e.props, content, actions) : drawAppRow(parts, content, actions);
 	});
 };
 export { register };
