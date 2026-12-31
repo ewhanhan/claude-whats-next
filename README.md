@@ -1,5 +1,7 @@
 # What's next
 
+> This mod has moved to [estack-plugins](https://github.com/ewhanhan/estack-plugins/tree/main/plugins/whats-next). Install it from there. If you installed it from this repository, you still get updates, and don't have to change anything.
+
 A mod for [Claude Code](https://code.claude.com/docs/en/overview) that suggests what to ask next. After each answer, up to three suggestions appear above the prompt box.
 
 <picture>

@@ -10,11 +10,11 @@
       "name": "whats-next",
       "displayName": "What's next",
       "description": "Suggests what to ask next, as buttons above the prompt box.",
-      "homepage": "https://github.com/ewhanhan/claude-whats-next#readme",
+      "homepage": "https://github.com/ewhanhan/estack-plugins/tree/main/plugins/whats-next#readme",
       "source": {
         "source": "url",
-        "url": "https://github.com/ewhanhan/claude-whats-next.git",
-        "ref": "release"
+        "url": "https://github.com/ewhanhan/estack-plugins.git",
+        "ref": "release/whats-next"
       }
     }
   ]
