@@ -4,10 +4,11 @@ const LAYER_KEY = "click-";
 const MORE_THAN_ANY_CARD = 1e3;
 const layerKey = (index) => `${LAYER_KEY}${index}`;
 /**
-* Makes a whole card clickable, as the last child of its Box: a layer that can't
-* be seen lies over the rest of the card, its name included. The card can't be a
-* Button instead, because Claude Code refuses a Markdown in one. Without a
-* `Client` there is no layer, and only the name can be clicked.
+* Makes a whole card clickable, or a whole row in an app, as the last child of its
+* Box: a layer that can't be seen lies over the rest of it, its name included. It
+* can't be a Button instead: Claude Code refuses a Markdown in one, and the desktop
+* app puts the key of such a Button in its corner. Without a `Client` there is no
+* layer, and only the name can be clicked.
 *
 * The desktop app makes a `Client` as tall as its Box only when that Box has a
 * height in lines. Otherwise it is one line tall. A card's height isn't known
@@ -39,7 +40,7 @@ const isClickLayer = (key) => key.startsWith(LAYER_KEY);
 const findClicked = (suggestions, key) => suggestions.find((_suggestion, index) => layerKey(index) === key);
 // src/row-parts.ts
 /**
-* The icon that stands before a name, in a color of the person's theme. U+FE0E
+* The icon before a name in the terminal, in a color of the person's theme. U+FE0E
 * asks for plain text where a character can also be an emoji. The others go
 * without it: after "✎", the terminal prints it as `<U+FE0E>`.
 */
@@ -126,8 +127,8 @@ const KIND_ICONS = {
 	}
 };
 /**
-* The frame of a card, which lights up under the mouse. Cards beside each other
-* share the width evenly.
+* The frame of a card in the terminal, which lights up under the mouse. Cards
+* beside each other share the width evenly.
 */
 const cardFrame = {
 	borderColor: "promptBorder",
@@ -144,9 +145,10 @@ const cardFrame = {
 };
 /**
 * Underlines a name, like a link, while the mouse is over the Box around it and
-* its prompt, to show that a click picks it. Without a click layer, as in VS Code
-* and on phones, it also shows where to click, because only the name works there.
-* Claude Code refuses it when no Box around the name has a `key`.
+* its prompt, to show that a click picks it. In an app without a click layer, it
+* shows where to click, because only the name works there. VS Code doesn't draw it,
+* but lights up the button itself. Claude Code refuses it when no Box around the
+* name has a `key`.
 */
 const underlineOnHover = { hover: { underline: true } };
 /** Keeps a label on one line. A label that is too long ends in "…". */
@@ -182,13 +184,71 @@ const dismissButton = (dismiss) => ({
 	role: "dismiss"
 });
 // src/app-row.tsx
-const drawDismiss$1 = ({ Button, Text }, dismiss) => /* @__PURE__ */ h(Button, {
-	...dismissButton(dismiss),
-	dimColor: true
-}, /* @__PURE__ */ h(Text, oneLine, "Dismiss"));
-const drawWaiting$1 = (parts, { loading }, dismiss) => {
+const LOOKS = {
+	desktop: {
+		heading: { paddingLeft: "md" },
+		isQuiet: false,
+		prompt: {
+			marginLeft: "lg",
+			paddingLeft: "xs"
+		},
+		row: {
+			borderColor: "#0000",
+			borderStyle: "round",
+			paddingLeft: 0,
+			paddingRight: "md",
+			paddingY: "sm"
+		},
+		rows: {}
+	},
+	mobile: {
+		heading: {},
+		isQuiet: false,
+		prompt: { paddingLeft: "xs" },
+		row: {},
+		rows: {
+			paddingTop: "md",
+			rowGap: "md"
+		}
+	},
+	vscode: {
+		heading: {},
+		isQuiet: true,
+		prompt: { flexDirection: "column" },
+		row: {
+			borderColor: "promptBorder",
+			borderStyle: "round",
+			paddingX: 1.25,
+			paddingY: .3
+		},
+		rows: {
+			paddingTop: .3,
+			rowGap: .35
+		}
+	}
+};
+const grayOnHover = { hover: { backgroundColor: "#80808020" } };
+const nameLine = {
+	...oneLine,
+	size: "body"
+};
+const quietButton = ({ hotkey: _hotkey, ...props }) => ({
+	...props,
+	plain: true
+});
+const drawDismiss$1 = ({ Button, Text }, { isQuiet }, dismiss) => {
+	const props = dismissButton(dismiss);
+	return /* @__PURE__ */ h(Button, {
+		...isQuiet ? quietButton(props) : props,
+		dimColor: true
+	}, /* @__PURE__ */ h(Text, oneLine, "Dismiss"));
+};
+const drawWaiting$1 = (parts, look, { loading }, dismiss) => {
 	const { Box } = parts;
-	return /* @__PURE__ */ h(Box, { columnGap: "lg" }, /* @__PURE__ */ h(Box, {
+	return /* @__PURE__ */ h(Box, {
+		columnGap: "lg",
+		flexWrap: "nowrap"
+	}, /* @__PURE__ */ h(Box, {
 		flexDirection: "column",
 		flexGrow: 1,
 		minWidth: 0,
@@ -199,72 +259,111 @@ const drawWaiting$1 = (parts, { loading }, dismiss) => {
 		flexWrap: "wrap",
 		minWidth: 0,
 		rowGap: "md"
-	}, /* @__PURE__ */ h(Box, null, loading))), drawDismiss$1(parts, dismiss));
+	}, /* @__PURE__ */ h(Box, look.heading, loading))), drawDismiss$1(parts, look, dismiss));
 };
-const drawSuggestions$1 = (parts, content, { dismiss, pick, toggle }) => {
-	const { Box, Button, Markdown, Text } = parts;
+const drawSuggestions$1 = (parts, look, content, { dismiss, pick, toggle }) => {
+	const { Box, Button, Client, Text } = parts;
 	const { row, state } = content;
 	const { isExpanded, suggestions } = row;
 	const hasMore = suggestions.some(hasFullPrompt);
-	const hasCards = isExpanded && hasMore;
-	const nameStyle = hasCards ? underlineOnHover : {};
+	const hasRows = isExpanded && hasMore;
+	const rowHover = Client === null ? {} : grayOnHover;
+	const nameHover = hasRows && Client === null ? underlineOnHover : {};
 	const toggleProps = toggleButton(isExpanded, toggle);
+	const dismissing = drawDismiss$1(parts, look, dismiss);
 	const drawName = (suggestion, index) => {
-		const { color, icon } = KIND_ICONS[suggestion.kind];
-		return /* @__PURE__ */ h(Button, pickButton(suggestion, index, pick), /* @__PURE__ */ h(Text, oneLine, /* @__PURE__ */ h(Text, { color }, icon), " ", /* @__PURE__ */ h(Text, nameStyle, suggestion.name)));
+		const props = pickButton(suggestion, index, pick);
+		return /* @__PURE__ */ h(Button, {
+			...look.isQuiet && hasRows ? quietButton(props) : props,
+			plain: true
+		}, /* @__PURE__ */ h(Text, {
+			...nameLine,
+			...nameHover
+		}, suggestion.name));
 	};
-	const heading = /* @__PURE__ */ h(Box, null, state === "refreshing" ? content.loading : /* @__PURE__ */ h(Text, { size: "footnote" }, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
+	const heading = /* @__PURE__ */ h(Box, look.heading, state === "refreshing" ? content.loading : /* @__PURE__ */ h(Text, { size: "footnote" }, /* @__PURE__ */ h(Text, { color: "claude" }, "✻"), " ", /* @__PURE__ */ h(Text, { dimColor: true }, "Suggested next")));
 	const topLine = /* @__PURE__ */ h(Box, {
 		alignItems: "center",
 		columnGap: "xs",
 		flexWrap: "wrap",
 		minWidth: 0,
 		rowGap: "md"
-	}, hasCards ? null : suggestions.map((suggestion, index) => drawName(suggestion, index)), hasCards || state === "refreshing" ? heading : null, hasMore ? /* @__PURE__ */ h(Box, {
+	}, hasRows ? null : suggestions.map((suggestion, index) => drawName(suggestion, index)), hasRows || state === "refreshing" ? heading : null, hasMore || look.isQuiet ? /* @__PURE__ */ h(Box, {
 		columnGap: "xs",
 		flexGrow: 1,
 		justifyContent: "flex-end"
-	}, /* @__PURE__ */ h(Button, {
-		...toggleProps,
-		dimColor: true
-	}, /* @__PURE__ */ h(Text, oneLine, toggleProps.label))) : null);
-	const cards = /* @__PURE__ */ h(Box, {
-		flexWrap: "wrap",
-		gap: "xs"
+	}, hasMore ? /* @__PURE__ */ h(Button, {
+		...look.isQuiet ? quietButton(toggleProps) : toggleProps,
+		dimColor: true,
+		plain: true
+	}, /* @__PURE__ */ h(Text, oneLine, toggleProps.label)) : null, look.isQuiet ? dismissing : null) : null);
+	const rows = /* @__PURE__ */ h(Box, {
+		...look.rows,
+		flexDirection: "column"
 	}, suggestions.map((suggestion, index) => /* @__PURE__ */ h(Box, {
-		...cardFrame,
-		key: `card-${index}`,
-		paddingBottom: "md",
-		paddingTop: "lg",
-		paddingX: "md",
-		rowGap: "sm"
-	}, /* @__PURE__ */ h(Box, { minWidth: 0 }, drawName(suggestion, index)), hasFullPrompt(suggestion) ? /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Markdown, { text: suggestion.prompt })) : null, drawClickLayer(parts, index))));
-	return /* @__PURE__ */ h(Box, { columnGap: "lg" }, /* @__PURE__ */ h(Box, {
+		...look.row,
+		...rowHover,
+		flexDirection: "column",
+		key: `row-${index}`,
+		minWidth: 0
+	}, /* @__PURE__ */ h(Box, { minWidth: 0 }, drawName(suggestion, index)), hasFullPrompt(suggestion) ? /* @__PURE__ */ h(Box, look.prompt, /* @__PURE__ */ h(Text, {
+		dimColor: true,
+		size: "footnote"
+	}, suggestion.prompt)) : null, drawClickLayer(parts, index))));
+	const column = /* @__PURE__ */ h(Box, {
 		flexDirection: "column",
 		flexGrow: 1,
 		minWidth: 0,
-		rowGap: "sm"
-	}, topLine, hasCards ? cards : null), drawDismiss$1(parts, dismiss));
+		rowGap: "xs"
+	}, topLine, hasRows ? rows : null);
+	return look.isQuiet ? column : /* @__PURE__ */ h(Box, {
+		columnGap: "lg",
+		flexWrap: "nowrap"
+	}, column, dismissing);
 };
 /**
-* Draws the suggestions in the desktop app, in VS Code and on phones: as cards
-* side by side, each with its name as a button above its full prompt. Minimized,
+* Draws the suggestions in the desktop app, in VS Code and on phones: one below
+* the other, each with its name as a button above its full prompt. Minimized,
 * only the names stay, in the top line. A prompt that is the same as its name
-* isn't repeated. Cards that don't fit beside each other wrap.
+* isn't repeated.
 *
-* The buttons are the app's own, in the frame that the app draws around the row.
-* The desktop app puts the dismiss button in the corner of that frame only when
-* everything else is in one Box beside it. It also moves what is above and below
-* a row of buttons 4px closer to it, which the larger `rowGap` and `paddingTop`
-* make up for. A long name ends in "…" there only with `minWidth` on the Boxes
-* around it. The icon is a Text in the button, because with a Box or an Svg in it,
-* VS Code and phones draw the label alone.
+* It follows the look of the desktop app's own questions, where the key comes
+* first, then the answer, with a smaller gray text below. The buttons are plain,
+* because that app puts the key of any other kind after the name. The prompt is a
+* Text, because a Markdown has no `size`. So it is shown as written, which is also
+* how it gets into the prompt box.
+*
+* In the desktop app, the prompt starts where the name does, after the key, and
+* the heading starts where the keys do. On phones, the name starts further left.
+*
+* In VS Code, each suggestion has a frame, spaced like the options of the
+* extension's own questions. A step name is a whole line there, so the spacing is
+* in parts of one. The frame names its color, because the old look of the
+* extension has none for it. A plain Button is quiet text there only without a key,
+* which VS Code has no use for. Minimized, the names stay buttons, because quiet
+* ones don't line up on a second line. The prompt is in a column, because VS Code
+* breaks a long path or link only there, which would run through the frame.
+*
+* A row turns gray under the mouse where a click anywhere on it works. The border
+* around it can't be seen: the desktop app rounds the corners only of a Box that
+* has one. The gray lets the ground through, which keeps the text readable in
+* every theme. The app's own gray for borders gets too dark for that when the
+* person asks for more contrast.
+*
+* The desktop app puts the dismiss button in the corner of the frame around the
+* row only when everything else is in one Box beside it. In VS Code, that would
+* keep the space below the button empty, so there it ends the top line. A long name
+* ends in "…" in the desktop app only with `minWidth` on the Boxes around it.
+* VS Code wraps Boxes beside each other unless told not to.
 *
 * While new ones are asked for, the loading line takes the place of the heading,
 * or stands after the names when they are alone. Before the first ones, that line
 * and the button that dismisses are all there is.
 */
-const drawAppRow = (parts, content, actions) => content.state === "waiting" ? drawWaiting$1(parts, content, actions.dismiss) : drawSuggestions$1(parts, content, actions);
+const drawAppRow = (parts, surface, content, actions) => {
+	const look = LOOKS[surface];
+	return content.state === "waiting" ? drawWaiting$1(parts, look, content, actions.dismiss) : drawSuggestions$1(parts, look, content, actions);
+};
 // src/attendance.ts
 const SENDERS = {
 	"auto-continuation": "unknown",
@@ -3534,7 +3633,7 @@ const register = (on, options) => {
 			}
 		};
 		const parts = resolveParts($, e, failedLayers);
-		return e.surface === "terminal" ? drawTerminalRow(parts, e.props, content, actions) : drawAppRow(parts, content, actions);
+		return e.surface === "terminal" ? drawTerminalRow(parts, e.props, content, actions) : drawAppRow(parts, e.surface, content, actions);
 	});
 	on("ui.fault", async (_$, e, next) => {
 		if (isClickLayer(e.element)) failedLayers.add(e.surface);
